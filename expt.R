@@ -715,9 +715,9 @@ for (.n in names(.varPart))
     if (isTRUE(as.logical(.ev("FS_HC_INTERLEAVE", "FALSE"))))
       expt <- expt[order(ave(seq_len(NROW(expt)), expt$.ELFind, FUN = seq_along), match(expt$.ELFind, unique(expt$.ELFind))), , drop = FALSE]
   }
-  ## Slurm: spread fits on the job's own node, not on .cores's machines; 40 at 9 GB each (the fireSenseUtils default;
-  ## FS_WORKER_MEM_GB sets it)
-  if (.slurm) expt$.cores <- 40L
+  ## Slurm: spread fits on the job's own node, not on .cores's machines; 40 workers (FS_WORKERS; the chain's FS_FIT_WORKERS
+  ## sets it per ELF) at 9 GB each (the fireSenseUtils default; FS_WORKER_MEM_GB sets it)
+  if (.slurm) expt$.cores <- as.integer(.ev("FS_WORKERS", "40"))
   rownames(expt) <- NULL
   list(expt = expt, set = .set, label = .setLabel, trial = trial, phase1Only = .phase1Only, ps = .phaseSetup, ev = .ev,
        queue = .phaseSetup$queue, n_workers = .phaseSetup$n_workers,
@@ -778,7 +778,8 @@ if (.slurm) {
       list(cpus_per_task = 12, mem = .mem("100G"), time = "2-00:00:00") # MaxRSS 80 GB scoring 40 ELFs (2026-11-20); memory grows with the ELF count
     else if (s$oneCore) # one core per ELF x year (hindcast) or ELF x set (NRV) job; FS_SBATCH_MEM until the MaxRSS of the first jobs is known
       list(cpus_per_task = 1, mem = .mem("64G"), time = if (identical(s$set, "nrv")) "7-00:00:00" else "2-00:00:00")
-    else c(.fitSize(c(.split(s$ev("FS_RF_ELFS")), .split(s$ev("FS_NRV_ELFS"))), cpus = if (nzchar(cpus)) as.integer(cpus) else 42L, mem = mem),
+    else c(.fitSize(c(.split(s$ev("FS_RF_ELFS")), .split(s$ev("FS_NRV_ELFS"))), cpus = if (nzchar(cpus)) as.integer(cpus) else 42L, mem = mem,
+                    workers = as.integer(s$ev("FS_WORKERS", "40"))),
            time = "7-00:00:00") # required by gpsc8, though the partition has no limit
   }
   ## A fit job's CPUs and memory. Every CPU of the partition comes with MaxMemPerCPU (gpsc8 standard: 7270 MB, also its
@@ -813,6 +814,7 @@ if (.slurm) {
 ## (the fit job) and FS_FIT_WORKER_GB="6.6.2=6.1,14.3=3.5" (per DEoptim worker); "all=<value>" sets every ELF not named;
 ## an ELF left out takes the defaults.
 ## FS_FIT_CPUS="6.6.2=64" (the fit job's CPUs, default 42): the partition allows 7270 MB per CPU, so a whole node (64) for ~454G.
+## FS_FIT_WORKERS="6.1.1=24" (the fit's DEoptim workers, and so its population, default 40): fewer where 40 do not fit in a node.
 ## FS_SCORE_MEM (unset: the .sbatchStep default, 100G): each score job. It reads 12 ELFs at once; 32G OOM-killed readers, dropping ELFs.
 ##   FS_SET=chain FS_TRIAL=wd03,wd04 FS_RF_ELFS=6.6.2,14.3 FS_FIT_MEM=... FS_FIT_WORKER_GB=... [FS_CHAIN_SUFFIX=_e] Rscript expt.R
 ## FS_DRY_RUN=TRUE writes the queue and the job scripts without submitting; delete both (queue .rds, logs/<queue>/) after.
@@ -862,6 +864,7 @@ if (identical(Sys.getenv("FS_SET"), "chain")) {
     v
   }
   .fitMem <- .perELF("FS_FIT_MEM"); .fitWorkerGB <- .perELF("FS_FIT_WORKER_GB"); .fitCpus <- .perELF("FS_FIT_CPUS")
+  .fitWorkers <- .perELF("FS_FIT_WORKERS") # fewer DEoptim workers (and population) where 40 do not fit in a node: 6.1.1 at 454G, 2026-12-14
   .suffix <- Sys.getenv("FS_CHAIN_SUFFIX")
   .rows <- list(); .workers <- integer(); .opts <- list()
   ## FS_CHAIN_STEPS: which of prep, fit, hc, score, fasthc, fastscore, nrv, nrvreport (default prep,fit,hc,score). prep: the ELF's
@@ -882,8 +885,9 @@ if (identical(Sys.getenv("FS_SET"), "chain")) {
     .g <- .gOf(.tr)
     .fastOver <- if (nzchar(.fastFrom)) c(FS_HC_ELFS = .e, FS_FASTHC_FROM = .trials[[.fastFrom]][["ledger"]], FS_FASTHC_TAG = .fastFrom,
                                          FS_HC_REPLAY_SAVE = "FALSE") # a replay saves no replay files
-    .fitOver <- c(FS_RF_ELFS = .e, FS_WORKER_MEM_GB = if (!is.na(.fitWorkerGB[.e])) .fitWorkerGB[[.e]] else
-                    if (.slurm) format(ceiling(.elfWorkerGB(.e) * 100) / 100))
+    .nW <- if (!is.na(.fitWorkers[.e])) as.integer(.fitWorkers[[.e]]) else 40L
+    .fitOver <- c(FS_RF_ELFS = .e, FS_WORKERS = .nW, FS_WORKER_MEM_GB = if (!is.na(.fitWorkerGB[.e])) .fitWorkerGB[[.e]] else
+                    if (.slurm) format(ceiling(.elfWorkerGB(.e, .nW) * 100) / 100))
     .steps <- list(prep = if ("prep" %in% .stepsRun) .step("refit", .tr, c(.fitOver, FS_PHASE1_ONLY = "TRUE")),
                    fit = .step("refit", .tr, .fitOver),
                    hc = .step("hindcast", .tr, c(FS_HC_ELFS = .e)),
