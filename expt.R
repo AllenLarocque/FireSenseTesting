@@ -738,6 +738,17 @@ for (.n in names(.varPart))
 ####################
 # Slurm (the GPSC): each worker is a one-node job; it takes this process's environment.
 ####################
+## The memory per DEoptim worker of ELF `e`, for `workers` workers: its latest worker-memory record in fitMemory.rds, from any
+## trial, budgeted as clusters does ((n - 1) x median + max, here divided by n), or fireSenseUtils::spreadFitWorkerMemoryGB
+## without one. .fitSize() sizes the fit job from it and the chain passes it to the fit (FS_WORKER_MEM_GB): a fit's own run
+## name has no record in a new trial, so it fell back to 9 GB per worker. 2026-12-14 Baseline fits asked for 298 GB from
+## their records, then waited 8 h for 40 x 9 GB and stopped.
+.elfWorkerGB <- function(e, workers = 40L) {
+  rec <- clusters:::.fitMemoryRecent()
+  mine <- rec[grepl(paste0("_", e, "_NRV_"), rec$runName, fixed = TRUE), , drop = FALSE] # fit run names end <ELF>_NRV_370_1
+  clusters:::.memBudgetGB(workers, if (NROW(mine)) unlist(mine[which.max(mine$time), c("memMedianGB", "memMaxGB")])
+                                   else fireSenseUtils::spreadFitWorkerMemoryGB) / workers
+}
 if (.slurm) {
   ## compute nodes reach the internet only through the science proxy; workers and the cluster stay direct
   if (!nzchar(Sys.getenv("https_proxy")))
@@ -779,12 +790,7 @@ if (.slurm) {
   ## FS_SBATCH_MEM), if larger. 2026-11-17 a fit asked for 100G on 42 CPUs, prepared its data for 6 h, then waited for
   ## memory that could never come (40 x 9 GB).
   .fitSize <- function(elfs, cpus, mem = "", workers = 40L, mainGB = 40, nodeCpus = 64L) {
-    rec <- clusters:::.fitMemoryRecent()
-    workerGB <- vapply(if (length(elfs)) elfs else NA_character_, function(e) {
-      mine <- rec[grepl(paste0("_", e, "_NRV_"), rec$runName, fixed = TRUE), , drop = FALSE] # fit run names end <ELF>_NRV_370_1
-      clusters:::.memBudgetGB(workers, if (NROW(mine)) unlist(mine[which.max(mine$time), c("memMedianGB", "memMaxGB")])
-                                      else fireSenseUtils::spreadFitWorkerMemoryGB)
-    }, numeric(1))
+    workerGB <- vapply(if (length(elfs)) elfs else NA_character_, function(e) workers * .elfWorkerGB(e, workers), numeric(1))
     asked <- if (nzchar(mem)) as.numeric(sub("[GgMm]$", "", mem)) / (if (grepl("[Mm]$", mem)) 1024 else 1) else 0 # GB
     ## an explicit request wins: the estimate is for a spread fit, and a refit that reuses the spread ledger (FS_RF_DOFIT NA,
     ## ignition and escape only) needs far less (IgnitionSpatialField, 2026-11-30: 6.6.2 estimated at 484 GB)
@@ -876,7 +882,8 @@ if (identical(Sys.getenv("FS_SET"), "chain")) {
     .g <- .gOf(.tr)
     .fastOver <- if (nzchar(.fastFrom)) c(FS_HC_ELFS = .e, FS_FASTHC_FROM = .trials[[.fastFrom]][["ledger"]], FS_FASTHC_TAG = .fastFrom,
                                          FS_HC_REPLAY_SAVE = "FALSE") # a replay saves no replay files
-    .fitOver <- c(FS_RF_ELFS = .e, if (!is.na(.fitWorkerGB[.e])) c(FS_WORKER_MEM_GB = .fitWorkerGB[[.e]]))
+    .fitOver <- c(FS_RF_ELFS = .e, FS_WORKER_MEM_GB = if (!is.na(.fitWorkerGB[.e])) .fitWorkerGB[[.e]] else
+                    if (.slurm) format(ceiling(.elfWorkerGB(.e) * 100) / 100))
     .steps <- list(prep = if ("prep" %in% .stepsRun) .step("refit", .tr, c(.fitOver, FS_PHASE1_ONLY = "TRUE")),
                    fit = .step("refit", .tr, .fitOver),
                    hc = .step("hindcast", .tr, c(FS_HC_ELFS = .e)),
