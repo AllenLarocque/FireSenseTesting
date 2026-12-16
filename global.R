@@ -414,8 +414,10 @@ if (!is.na(get0(".nrvReport", ifnotfound = NA))) {
       NRV_summary = c(.common, list(postprocessEvents = c("lm", "pm", "st"), plotWorkers = min(.nCores, 4L),
                                     summaryPeriod = as.integer(unlist(.times)), summaryInterval = 100L, nrvWindow = 0.3,
                                     ## State of the Forest indicators and intact forest in 2025 and 2000 (loss since 2000
-                                    ## in csv/sof/Intact/intact_extent.csv); the IFL layers are downloaded once, shared by all ELFs
-                                    sofIndicators = TRUE, nationalReportingLayers = c("Intact", "Intact2000"),
+                                    ## in csv/sof/Intact/intact_extent.csv); the IFL layers are downloaded once, shared by all ELFs.
+                                    ## Protected (CPCAD terrestrial protected and conserved areas, one unit): stand metrics only
+                                    ## (standOnlyLayers default), for Montreal Process 1.1.b and State of the Forest SoF-3
+                                    sofIndicators = TRUE, nationalReportingLayers = c("Intact", "Intact2000", "Protected"),
                                     nationalReportingLayersPath = file.path(.base, "inputs", "nationalReportingLayers"),
                                     ## lm event on forest / non-forest maps: forest edge density (NRV_summary#37)
                                     landscapeMap = "forest", landscapeMetricFuns = "lsm_c_ed",
