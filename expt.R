@@ -558,7 +558,7 @@ for (.n in names(.varPart))
     ## FS_NRVR_MAP=TRUE: one light job redraws the map of the ELFs reported so far (outputs/nrvreport_<tag>/ELFmap.png),
     ## from the saved NRV run of the first reported ELF
     ## FS_NRVR_LAYER=<reporting layer> with FS_NRVR_ELFS=<the ELFs it spans>: one light job combines that layer's units across
-    ## those ELFs' reports into one NRV per unit and one for the whole layer (NRV_summary mode = "region", NRV_summary#41), in
+    ## those ELFs' reports into one NRV per unit and one for the whole layer (fireSense_summary mode = "nrvRegion"), in
     ## outputs/nrvreport_<tag>/region_<layer>/. The ELF reports must have been made with units.csv (NRV_summary >= #41).
     .map <- isTRUE(as.logical(.ev("FS_NRVR_MAP", "FALSE")))
     .region <- .ev("FS_NRVR_LAYER", "")

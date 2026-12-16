@@ -48,9 +48,7 @@ TRAILERS=${MODS_COMMIT_TRAILERS:-}
 # A PR based on another of our open PRs (stacked, with a Depends-on line) is included after that PR.
 # Automatic exclusions: draft PRs, head branch release/*, title containing "DO NOT MERGE" or
 # "diagnostic", and a PR whose base is neither the repo's base nor modsForFireSense.
-# NRV_summary: base is PredictiveEcology's development until FOR-CAST:development (164 commits, rewritten
-#   independently; see ~/claudeSessions/2026-11-19-extreme-fire-years/nrvsummary_merge_assessment.md) is merged
-#   by hand (Eliot 2026-12-11: it needs to be a merge). Then set the base back to FOR-CAST:development.
+# NRV_summary: base is FOR-CAST:development, merged in by NRV_summary#45 (2026-12-16); FireSense's additions are in R/fireSense_*.R.
 # Excluded by hand:
 #   burnSummaries#12 (against modsForFireSense) is the reqdPkgs change of #10 again, older;
 #     with #10 merged it only conflicts on the reqdPkgs line.
@@ -63,7 +61,7 @@ Biomass_summary           development  -                     -
 Biomass_core              development  -                     -
 Biomass_borealDataPrep    development  -                     -
 Biomass_speciesData       development  -                     -
-NRV_summary               development  -                     -
+NRV_summary               FOR-CAST:development  -              -
 burnSummaries             development  12                    -
 CBM_core                  development  -                     -
 CBM_dataPrep              development  -                     -

@@ -159,7 +159,7 @@ inSim <- SpaDES.project::setupProject(
             else c(if (.attribObserved) c(observedFireModules, .modules[!grepl("LandR_ClimateSensitiveSimulator", .modules)]) else .modules,
                    if (.attribHarvest) c("PredictiveEcology/historicHarvest@development", "camillegiuliano/Biomass_genericDisturbance@main")),
   # only what this file itself calls or configures; modules list their own in reqdPkgs
-  packages = c("PredictiveEcology/SpaDES.core@development (>= 3.2.1.9071)",      # 9071: save init skips already-saved outputs rows (#534); 9056: nested init keeps dot-named outputs (#516); event hits keep duplicate events (#505); spades.cacheKeyReachable (#500), cacheKey = FALSE (#503); module version out of event cache keys (#501); module globalVariables() (#496) without the self-referencing simList (#498), cache hit restores own outputs only (#495), chain jump restores changed objects (#497)
+  packages = c("PredictiveEcology/SpaDES.core@development (>= 3.2.1.9077)",      # 9077: repFiles() for NRV_summary (FOR-CAST base); 9071: save init skips already-saved outputs rows (#534); 9056: nested init keeps dot-named outputs (#516); event hits keep duplicate events (#505); spades.cacheKeyReachable (#500), cacheKey = FALSE (#503); module version out of event cache keys (#501); module globalVariables() (#496) without the self-referencing simList (#498), cache hit restores own outputs only (#495), chain jump restores changed objects (#497)
                "PredictiveEcology/reproducible@development (>= 3.2.1.9095)",     # 9095: CacheGeoLs() (#698); a short download is never kept, downloads staged in destinationPath (#668); clearCache(cacheId) lists only those ids (#666); offline-safe prepInputs (#657-#659) and CacheGeo with no Google credentials (#664); Copy(), the reproducible.* options and their defaults
                "PredictiveEcology/SpaDES.project@development (>= 1.2.0.9041)",   # 9041: the modules' floor; 9034: experiment groups, a whole fit/hindcast/score campaign in one call (#219); 9033: every library of packagePath kept (#218); 9031: experiment*(devPackages = ) starts workers on a dev library, no packagePath here (#216); 9028: optionsCache()/optionsBatch(), queue helpers for runJob() (#210); workers start from a launcher file (#202); params merge, .rep from the caller, per-worker terra/GDAL defaults
                "PredictiveEcology/clusters@development (>= 0.0.95)",          # 0.0.95: requestedWorkers(), the worker count a cores setting gives (#72; spreadFit sizes its start population with it); 0.0.93: host-speed and fit-memory ledgers written at rebalance and fit end, not every generation (#70); 0.0.92: every library of the run reaches workers and remote hosts, run libraries first (#69); 0.0.91: a rebuilt cluster keeps every worker (#68); clusters.maxWorkersPerHost (#58), across all fits on a host (#59)
@@ -268,7 +268,8 @@ inSim <- SpaDES.project::setupProject(
         if (!is.na(.yearClimateShape)) list(yearClimateShape = .yearClimateShape),
         if (!is.na(.yearClimateWeights)) list(yearClimateWeights = .yearClimateWeights)),
       burnSummaries = list(reps = .rep, summaryPeriod = as.integer(c(times$start, times$end))),
-      NRV_summary = list(reps = .rep)),
+      ## FireSense's own values, set here since FOR-CAST's module defaults differ (whole run; the annual series kept)
+      NRV_summary = list(reps = .rep, summaryPeriod = as.integer(c(times$start, times$end)), recordAnnualSeries = TRUE)),
     # NRV samples observed climate, so no projected years (canClimateData still needs a valid GCM)
     if (.NRV) c(list(
       canClimateData = list(climateGCM = "CNRM-ESM2-1", projectedClimateYears = integer(0))),
@@ -355,20 +356,18 @@ if (!is.na(get0(".nrvReport", ifnotfound = NA))) {
     stop("nrvreport map done: ", length(.reported), " ELFs filled", call. = FALSE)
   }
   ## .nrvRegionLayer (FS_NRVR_LAYER, with FS_NRVR_ELFS): one NRV per unit of that reporting layer, and one for the whole layer,
-  ## combined across the ELFs' finished reports (outputs/nrvreport_<tag>/<ELF>/) by NRV_summary mode = "region" (#41), to
-  ## outputs/nrvreport_<tag>/region_<layer>/. Same NRV settings as the ELF reports below.
+  ## combined across the ELFs' finished reports (outputs/nrvreport_<tag>/<ELF>/) by fireSense_summary mode = "nrvRegion", to
+  ## outputs/nrvreport_<tag>/region_<layer>/. Same NRV window as the ELF reports below.
   if (!is.na(get0(".nrvRegionLayer", ifnotfound = NA))) {
     .rELFs <- strsplit(.nrvRegionELFs, ",")[[1]]
     .sim1 <- readRDS(.simFile(1))
     .times <- list(start = as.numeric(SpaDES.core::start(.sim1)), end = as.numeric(SpaDES.core::end(.sim1))); rm(.sim1)
     .regOut <- file.path(dirname(.out), paste0("region_", .nrvRegionLayer))
     SpaDES.core::simInitAndSpades(
-      times = .times, modules = "NRV_summary",
-      params = list(NRV_summary = list(mode = "region", regionLayer = .nrvRegionLayer,
-                                       regionFolders = file.path(dirname(.out), .rELFs),
-                                       summaryPeriod = as.integer(unlist(.times)), nrvWindow = 0.3, sofIndicators = TRUE,
-                                       .studyAreaName = .nrvRegionLayer, .plots = "png", .useCache = FALSE)),
-      objects = list(sppEquiv = .obj("sppEquiv")),
+      times = .times, modules = "fireSense_summary",
+      params = list(fireSense_summary = list(mode = "nrvRegion", nrvRegionLayer = .nrvRegionLayer,
+                                             nrvRegionFolders = file.path(dirname(.out), .rELFs), nrvWindow = 0.3,
+                                             simOutputPath = .regOut, .useCache = FALSE)),
       paths = list(modulePath = get0(".nrvReportModules", ifnotfound = "modules"), outputPath = file.path(.regOut, "mainSim"),
                    cachePath = file.path(.work, "cache"), scratchPath = file.path(.work, "scratch")))
     writeLines(c(paste("region", .nrvRegionLayer), paste("ELFs", .nrvRegionELFs), paste("finished", format(Sys.time()))),
@@ -411,7 +410,10 @@ if (!is.na(get0(".nrvReport", ifnotfound = NA))) {
     times = .times,
     modules = c("NRV_summary", "burnSummaries", "fireSense_summary"),
     params = list(
-      NRV_summary = c(.common, list(postprocessEvents = c("lm", "pm", "st"), plotWorkers = min(.nCores, 4L),
+      ## st with standGroupsCol: the FireSense stand measures (R/fireSense_stand.R); cc and stability are opt-in events in
+      ## FOR-CAST's module; its stability window is the last stabilityWindow of the NRV years (1: all of them)
+      NRV_summary = c(.common, list(postprocessEvents = c("lm", "pm", "st", "cc", "stability"), standGroupsCol = "Type",
+                                    stabilityWindow = 1, plotWorkers = min(.nCores, 4L),
                                     summaryPeriod = as.integer(unlist(.times)), summaryInterval = 100L, nrvWindow = 0.3,
                                     ## State of the Forest indicators and intact forest in 2025 and 2000 (loss since 2000
                                     ## in csv/sof/Intact/intact_extent.csv); the IFL layers are downloaded once, shared by all ELFs.
@@ -438,11 +440,14 @@ if (!is.na(get0(".nrvReport", ifnotfound = NA))) {
   .keep <- list.files(.work, recursive = TRUE, pattern = paste0(
     "(lm|st)_nrvComparison\\.csv$|st(_CC)?\\.csv$|units\\.csv$|stability\\.csv$|burnSummaries_fire(Regime|Blocks)\\.csv$|",
     "nrvInside\\.csv$|intact_extent\\.csv$|",
-    "current_condition_(overview|all.*)\\.png$|_ribbon\\.png$|stand_(age|leading|biomass|speciesBiomass|disturbance)\\.png$|",
+    "current_condition_.*\\.png$|_ribbon\\.png$|stand_(age|leading|biomass|speciesBiomass|disturbance)\\.png$|",
     "cumulative_burn_maps\\.png$|fire_per_block\\.png$|cumulBurnMap_.*\\.png$|",
     "burnSummary_.*\\.png$|simulated_(number_size_fires|burnArea_.*|Escapes_.*|Ignitions_.*)\\.png$|stability_.*\\.png$|",
     "^(lead|biomass)_.*\\.png$|meanAnnualCumulBurnMap(Historic)?\\.tif$")) # the two tifs: the national burn-probability mosaic (fireSense_summary); list.files() matches the pattern against file names only; lead_<cover type>.png and biomass_<species>.png are the st cover and species figures (NRV_summary#36)
   .keep <- .keep[!grepl("^rep[0-9]+/|/per-metric/", .keep)]
+  ## the cc event's figure of each unit, figures/all/<layer>/<unit>.png (named by the unit, so not matched above)
+  .ccAll <- file.path("postprocess", "figures", "all")
+  .keep <- unique(c(.keep, file.path(.ccAll, list.files(file.path(.work, .ccAll), recursive = TRUE, pattern = "\\.png$"))))
   ## only what this run wrote: <work> is reused across runs, so a file a module no longer writes would otherwise
   ## reach the page from an earlier run
   .keep <- .keep[file.mtime(file.path(.work, .keep)) >= .t0]
