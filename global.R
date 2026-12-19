@@ -77,6 +77,7 @@ inSim <- SpaDES.project::setupProject(
                      .repsPerSet = 1L,                # with .paramSets: reps per set
                      .covariateFrom = NA_character_,  # a score of a replay hindcast: the reference hindcast folder its climate covariate is read from (fireSimulator_validation covariatePath)
                      .scoreBySet = NA,                # fireSimulator_validation bySet: NA scores by set when the runs hold more than one set
+                     .harvest = FALSE,                # TRUE: simulated harvest (simpleHarvestPlanning chooses the cut, Biomass_genericDisturbance removes and replants it); outputs under outputs/harvest/
                      .attrib = NA_character_,         # NA: not an attribution run; "A"-"D": the vegetation from SCANFI 1985 to the last fire year, A observed fires + observed harvest, B observed fires only, C simulated fires + observed harvest, D simulated fires only
                      .hcYearEffects = NA_character_,  # NA: the module default ("draw"); "fitted": a hindcast uses each fit year's fitted ignition/escape multipliers (fireSense_burn yearEffects; fits from fireSense_ignitionFit >= 1.2.0.9013)
                      ## Phase 4 (expt.R's FS_SET=score): the job runs fireSimulator_validation alone. It scores the hindcasts of every
@@ -127,6 +128,7 @@ inSim <- SpaDES.project::setupProject(
   .attrib = if (!is.na(.attrib) && !.attrib %in% c("A", "B", "C", "D")) stop(".attrib must be A, B, C or D") else .attrib,
   .attribObserved = .attrib %in% c("A", "B"), # the year's observed fires burn (fireSense_burn ignitionSource "observedPolygons"); C, D simulate them
   .attribHarvest = .attrib %in% c("A", "C"),  # the harvest CanLaD records (historicHarvest, replayed through Biomass_genericDisturbance)
+  .harvest = if (isTRUE(as.logical(.harvest)) && .attribHarvest) stop(".harvest and an attribution arm with observed harvest both write rstCurrentHarvest") else isTRUE(as.logical(.harvest)),
   .spreadDoFit = if (.hc || .attribObserved) FALSE else .spreadDoFit, # a hindcast only predicts from a ledger fit (its own ledger's, else the latest production fits). So do A and B: they need no fit, only the ledger row's species and land-cover groups
   .ignitionDoFit = if (.hc || .attribObserved) FALSE else .ignitionDoFit,
   .NRV = identical(.GCM, "NRV"),
@@ -145,7 +147,7 @@ inSim <- SpaDES.project::setupProject(
                             ## a fit's outputs (DEoptim progress, figures) are per ledger: fits of one ELF under different
                             ## suffixes (e.g. weightings) ran at once and wrote the same DEoptimProgress file, 2026-10-24
                             else if (isTRUE(.spreadDoFit) || isTRUE(.ignitionDoFit)) SpaDES.project::pathBuild(pre = file.path(.basePath, "outputs", paste0("fit", .spreadFitFileSuffix)), .ELFind, .GCM, .SSP, .rep)
-                            else SpaDES.project::pathBuild(pre = file.path(.basePath, "outputs"), .ELFind, .GCM, .SSP, .rep),
+                            else SpaDES.project::pathBuild(pre = file.path(.basePath, if (.harvest) "outputs/harvest" else "outputs"), .ELFind, .GCM, .SSP, .rep),
                cachePath = file.path(.basePath, "cache"),
                scratchPath = file.path(.basePath, "scratch"),
                inputPath = SpaDES.project::pathBuild(pre = file.path(.basePath, "inputs"), .ELFind)), # inputs vary by ELF only: not by rep, GCM or SSP (projected climate tiles carry GCM_ssp in their own folder); the folder is in prepared inputs' cache keys
@@ -157,7 +159,8 @@ inSim <- SpaDES.project::setupProject(
             else if (.hc && .fast) paste0("fireSense_", c("dataPrepPredict", "spreadPredict", "burn", "summary")) # replay: no climate, vegetation, fit or ELF modules
             else if (.hc) .hcSetup$modules # a hindcast cannot use the parent: it would bring the vegetation modules
             else c(if (.attribObserved) c(observedFireModules, .modules[!grepl("LandR_ClimateSensitiveSimulator", .modules)]) else .modules,
-                   if (.attribHarvest) c("PredictiveEcology/historicHarvest@development", "camillegiuliano/Biomass_genericDisturbance@main")),
+                   if (.attribHarvest) c("PredictiveEcology/historicHarvest@development", "camillegiuliano/Biomass_genericDisturbance@main"),
+                   if (.harvest) c("AllenLarocque/simpleHarvestPlanning@allen-dev", "camillegiuliano/Biomass_genericDisturbance@main")),
   # only what this file itself calls or configures; modules list their own in reqdPkgs
   packages = c("PredictiveEcology/SpaDES.core@development (>= 3.2.1.9077)",      # 9077: repFiles() for NRV_summary (FOR-CAST base); 9071: save init skips already-saved outputs rows (#534); 9056: nested init keeps dot-named outputs (#516); event hits keep duplicate events (#505); spades.cacheKeyReachable (#500), cacheKey = FALSE (#503); module version out of event cache keys (#501); module globalVariables() (#496) without the self-referencing simList (#498), cache hit restores own outputs only (#495), chain jump restores changed objects (#497)
                "PredictiveEcology/reproducible@development (>= 3.2.1.9095)",     # 9095: CacheGeoLs() (#698); a short download is never kept, downloads staged in destinationPath (#668); clearCache(cacheId) lists only those ids (#666); offline-safe prepInputs (#657-#659) and CacheGeo with no Google credentials (#664); Copy(), the reproducible.* options and their defaults
@@ -313,7 +316,17 @@ inSim <- SpaDES.project::setupProject(
       list(fn = "disturbanceMgmt::processPartialDist", name = "harvestRemove", after = "historicHarvest", afterEvent = "harvest",
            triggerObj = "rstCurrentHarvest", args = list(replanting = FALSE)),
       list(fn = "timberSupply::plantHistoricHarvest", name = "harvestPlant", after = "historicHarvest", afterEvent = "harvest", offset = 0.2,
-           triggerObj = "rstCurrentHarvest")))))
+           triggerObj = "rstCurrentHarvest")))),
+    ## simulated harvest: the cut is chosen at priority 3.2, after last year's burns are dealt with (3) and before the fire covariates (5),
+    ## so this year's fire sees this year's cuts; each cut species is removed and replanted (processPartialDist's default replanting = TRUE)
+    if (.harvest) list(
+      simpleHarvestPlanning = list(harvestType = "clearcut", hanzlik = TRUE, rotationAge = 100, harvestPriority = 3.2),
+      Biomass_genericDisturbance = list(disturbances = list(list(
+        fn = "disturbanceMgmt::processPartialDist", name = "harvestRemove",
+        after = "simpleHarvestPlanning", afterEvent = "harvest", triggerObj = "rstCurrentHarvest",
+        loopOver = "speciesHarvestMaps", loopArg = "partialDistLoc",
+        argsFn = function(item, itemName, currentTime, sim)
+          list(partialDistTable = data.table::data.table(speciesCode = itemName, distYear = currentTime)))))))
 )
 message(inSim$runName)
 ## The NRV page (a queue row with .nrvReport = <tag>, from expt.R's FS_SET=nrvreport): the summary modules in mode = "multi"
